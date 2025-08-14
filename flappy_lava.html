@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Flappy – Figur & Lava</title>
+<style>
+  :root{
+    --bg1:#0e0f14; --bg2:#1a1c24;
+    --ground:#242833; --ground-dark:#1a1d25;
+    --hud:#ffffff; --hud-dim:#bfc7d1;
+  }
+  html,body{height:100%;margin:0;background:linear-gradient(180deg,var(--bg1),var(--bg2));color:var(--hud);font-family:system-ui,Segoe UI,Roboto,Arial}
+  .wrap{height:100%;display:grid;place-items:center;gap:12px}
+  canvas{width:min(92vw,460px);height:auto;aspect-ratio:2/3;border-radius:16px;box-shadow:0 12px 30px rgba(0,0,0,.35)}
+  .hud{text-align:center}
+  .btns{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+  button{border:0;border-radius:12px;background:#0f1723;color:#fff;font-weight:600;padding:10px 14px;cursor:pointer}
+  button:active{transform:translateY(1px)}
+  .small{font-size:12px;color:var(--hud-dim)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <canvas id="game" width="400" height="600" aria-label="Flappy Canvas"></canvas>
+  <div class="hud">
+    <div class="btns">
+      <button id="btnStart">Start</button>
+      <button id="btnPause">Pause</button>
+      <button id="btnRestart">Neustart</button>
+    </div>
+    <div class="small">Leertaste/Klick/Touch = Flap · P = Pause · R = Restart</div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const DPR = Math.max(1, Math.min(window.devicePixelRatio || 1, 2));
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const W = 400, H = 600;
+  canvas.width = W * DPR; canvas.height = H * DPR; ctx.scale(DPR, DPR);
+
+  const GROUND_H = 96;
+  const PIPE_W = 64;
+  const PIPE_GAP_MIN = 124, PIPE_GAP_MAX = 170;
+  const PIPE_DIST = 200;
+  const SPEED_START = 2.2;
+  const GRAVITY = 0.45;
+  const FLAP = -7.6;
+  const MAX_FALL = 10;
+
+  let state = 'ready';
+  let score = 0, best = Number(localStorage.getItem('flappy_best')||0);
+  let speed = SPEED_START, frame = 0, scrollX = 0;
+
+  const rnd = (a,b)=>Math.random()*(b-a)+a;
+  const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+
+  const bird = { x: 100, y: H/2, r: 16, vy: 0, angle: 0 };
+  const SPRITE_SCALE = 0.28;
+  const SPRITE_ROT = -Math.PI/2;
+  const SPRITE_SRC = `data:image/png;base64,DEIN_BASE64_STRING_HIER`;
+  const sprite = new Image();
+  let spriteReady = false;
+
+  function loadSprite(){
+    sprite.src = SPRITE_SRC;
+    if ('decode' in sprite) {
+      sprite.decode().then(()=>{ spriteReady = true; }).catch(()=>{ spriteReady = false; });
+    } else {
+      sprite.onload = ()=>{ spriteReady = true; };
+      sprite.onerror = ()=>{ spriteReady = false; };
+    }
+  }
+
+  const pipes = [];
+  function spawnPipe(x){
+    const gapH = rnd(PIPE_GAP_MIN, PIPE_GAP_MAX);
+    const margin = 44;
+    const topH = rnd(margin, H - GROUND_H - margin - gapH);
+    pipes.push({x, topH, gapH, passed:false});
+  }
+  function reset(){
+    state = 'ready'; score=0; speed=SPEED_START; frame=0; scrollX=0;
+    bird.x=100; bird.y=H/2; bird.vy=0; bird.angle=0;
+    pipes.length=0; for(let i=1;i<=3;i++) spawnPipe(W + i*PIPE_DIST);
+  }
+
+  function flap(){
+    if(state==='ready') state='playing';
+    if(state==='gameover'){ reset(); state='playing'; }
+    if(state==='playing') bird.vy = FLAP;
+  }
+  function togglePause(){
+    if(state==='playing') state='paused';
+    else if(state==='paused') state='playing';
+  }
+  function restart(){ reset(); }
+
+  window.addEventListener('keydown', e=>{
+    if(e.code==='Space'){ e.preventDefault(); flap(); }
+    if(e.code==='KeyP'){ e.preventDefault(); togglePause(); }
+    if(e.code==='KeyR'){ e.preventDefault(); restart(); }
+  });
+  canvas.addEventListener('pointerdown', flap);
+  document.getElementById('btnStart').addEventListener('click', flap);
+  document.getElementById('btnPause').addEventListener('click', togglePause);
+  document.getElementById('btnRestart').addEventListener('click', restart);
+
+  function circleRectCollide(cx,cy,r, rx,ry,rw,rh){
+    const nx = Math.max(rx, Math.min(cx, rx+rw));
+    const ny = Math.max(ry, Math.min(cy, ry+rh));
+    const dx = cx-nx, dy = cy-ny;
+    return (dx*dx+dy*dy) <= r*r;
+  }
+
+  function update(){
+    if(state!=='playing') return;
+    frame++;
+    if(frame % 600 === 0) speed += 0.2;
+    bird.vy = clamp(bird.vy + GRAVITY, -999, MAX_FALL);
+    bird.y += bird.vy;
+    bird.angle = clamp(bird.vy * 0.06, -0.6, 1.0);
+    for(const p of pipes) p.x -= speed;
+    const last = pipes[pipes.length-1];
+    if(last && last.x < W - PIPE_DIST) spawnPipe(W + rnd(0,20));
+    while(pipes.length && pipes[0].x + PIPE_W < -80) pipes.shift();
+    for(const p of pipes){
+      if(!p.passed && p.x + PIPE_W < bird.x){ p.passed = true; score++; }
+    }
+    for(const p of pipes){
+      if(circleRectCollide(bird.x, bird.y, bird.r, p.x, 0, PIPE_W, p.topH) ||
+         circleRectCollide(bird.x, bird.y, bird.r, p.x, p.topH+p.gapH,
+                           PIPE_W, (H-GROUND_H)-(p.topH+p.gapH))){ gameOver(); break; }
+    }
+    if(bird.y - bird.r < 0){ bird.y = bird.r; bird.vy = 0; }
+    if(bird.y + bird.r > H - GROUND_H){ bird.y = H - GROUND_H - bird.r; gameOver(); }
+    scrollX = (scrollX - speed) % 40;
+  }
+
+  function gameOver(){
+    if(state!=='gameover'){
+      state='gameover';
+      best = Math.max(best, score);
+      localStorage.setItem('flappy_best', String(best));
+    }
+  }
+
+  function drawBackground(){
+    ctx.fillStyle = '#10121a';
+    ctx.fillRect(0,0,W,H);
+    ctx.save();
+    ctx.globalAlpha = 0.08; ctx.fillStyle = '#fff';
+    for(let i=0;i<40;i++){
+      const x = (i*97 + frame*0.2) % (W+80) - 40;
+      const y = 40 + (i*53)% (H-160);
+      ctx.beginPath(); ctx.arc(x, y, (i%3)+1, 0, Math.PI*2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawPipes(){
+    for(const p of pipes){
+      const gradTop = ctx.createLinearGradient(0,0,0,p.topH);
+      gradTop.addColorStop(0,'#6d0a0a'); gradTop.addColorStop(0.5,'#c01a0a'); gradTop.addColorStop(1,'#ff6a00');
+      const gradBottom = ctx.createLinearGradient(0,p.topH+p.gapH,0,H-GROUND_H);
+      gradBottom.addColorStop(0,'#ff6a00'); gradBottom.addColorStop(0.6,'#c01a0a'); gradBottom.addColorStop(1,'#6d0a0a');
+      ctx.fillStyle = gradTop;    ctx.fillRect(p.x, 0, PIPE_W, p.topH);
+      ctx.fillStyle = gradBottom; ctx.fillRect(p.x, p.topH+p.gapH, PIPE_W, (H-GROUND_H)-(p.topH+p.gapH));
+    }
+  }
+
+  function drawGround(){
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--ground');
+    ctx.fillRect(0, H-GROUND_H, W, GROUND_H);
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--ground-dark');
+    for(let x=scrollX; x<W+40; x+=40) ctx.fillRect(Math.floor(x), H-GROUND_H, 20, GROUND_H);
+  }
+
+  function drawBird(){
+    if(spriteReady){
+      const s = SPRITE_SCALE;
+      const w = sprite.width * s;
+      const h = sprite.height * s;
+      ctx.save();
+      ctx.translate(bird.x, bird.y);
+      ctx.rotate(SPRITE_ROT + clamp(bird.vy, -10, 10)*0.03);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(sprite, -w/2, -h/2, w, h);
+      ctx.restore();
+    } else {
+      ctx.save();
+      ctx.translate(bird.x, bird.y);
+      ctx.rotate(clamp(bird.vy * 0.06, -0.6, 1.0));
+      ctx.fillStyle = '#cccccc';
+      ctx.beginPath(); ctx.arc(0,0, bird.r, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#e67e22';
+      ctx.fillRect(0,-4, 12,8);
+      ctx.restore();
+    }
+  }
+
+  function drawUI(){
+    ctx.fillStyle = 'rgba(0,0,0,0.2)';
+    ctx.fillRect(8,8, 130, 46);
+    ctx.fillStyle = '#fff';
+    ctx.font = '20px system-ui, Arial';
+    ctx.fillText('Score: '+score, 16, 32);
+    ctx.font = '14px system-ui, Arial';
+    ctx.fillText('Best: '+best, 16, 50);
+    if(state==='ready') centerText('Klicke / Space zum Start', 28, 0);
+    else if(state==='paused') centerText('PAUSE – P zum Fortsetzen', 32, 0);
+    else if(state==='gameover'){
+      centerText('GAME OVER', 40, -30);
+      centerText('Score: '+score+'  |  Best: '+best, 22, 10);
+      centerText('R = Neustart', 18, 40);
+    }
+  }
+  function centerText(t, size=28, dy=0){
+    ctx.fillStyle='rgba(0,0,0,0.45)';
+    ctx.fillRect(30, H/2-70+dy, W-60, 100);
+    ctx.strokeStyle='rgba(255,255,255,0.5)'; ctx.strokeRect(30, H/2-70+dy, W-60, 100);
+    ctx.fillStyle='#fff'; ctx.font='bold '+size+'px system-ui, Arial';
+    ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(t, W/2, H/2+dy);
+    ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+  }
+
+  function render(){ ctx.clearRect(0,0,W,H); drawBackground(); drawPipes(); drawGround(); drawBird(); drawUI(); }
+  function loop(){ update(); render(); requestAnimationFrame(loop); }
+
+  loadSprite();
+  reset();
+  loop();
+})();
+</script>
+</body>
+</html>
